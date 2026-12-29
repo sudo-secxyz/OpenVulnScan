@@ -50,7 +50,6 @@ async def submit_agent_report(payload: dict, db: Session = Depends(get_db)):
                     cve_id=cve_data["id"],
                     summary=cve_data["summary"],
                     severity=cve_data["severity"],
-                    cvss=str(cve_data.get("cvss", "")),
                     remediation=cve_data.get("remediation", ""),
                     package_id=package.id
                 )

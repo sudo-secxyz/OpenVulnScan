@@ -47,7 +47,7 @@ def report_to_server():
         "packages": get_installed_packages()
     }
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "X-Agent-Token": os.getenv("OPENVULNSCAN_AGENT_TOKEN", "")}
 
     try:
         response = requests.post(API_URL, json=data, headers=headers)

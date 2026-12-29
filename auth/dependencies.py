@@ -12,6 +12,9 @@ from itsdangerous import URLSafeSerializer, BadSignature
 from database.db_manager import SessionLocal
 
 
+if len(config.SECRET_KEY) < 32:
+    raise RuntimeError("Set SECRET_KEY to a random value of at least 32 characters")
+
 cookie_signer = URLSafeSerializer(config.SECRET_KEY, salt="auth-cookie")
 COOKIE_NAME = "auth_token"
 

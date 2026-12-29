@@ -12,6 +12,8 @@ from models.asset import Asset
 from datetime import datetime
 from sqlalchemy.orm import joinedload
 import json
+from fastapi import HTTPException
+from utils.security import check_target
 import html
 import logging
 
@@ -36,6 +38,10 @@ def post_schedule_scan(
     days: list[str] = Form(default=[]),
 
 ):
+    try:
+        target_ip = check_target(target_ip)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db = SessionLocal()
 
     new_scan = ScheduledScan(
@@ -83,6 +89,10 @@ def update_scheduled_scan(
     start_datetime: str = Form(...),
     days: list[str] = Form(default=[])
 ):
+    try:
+        target_ip = check_target(target_ip)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db = SessionLocal()
     scan = db.query(ScheduledScan).filter(ScheduledScan.id == scan_id).first()
     if scan:

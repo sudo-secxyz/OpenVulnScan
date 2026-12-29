@@ -30,6 +30,10 @@ services:
       - .:/app
       - zap_results:/app/data/zap_results
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-false}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ZAP_RESULTS_DIR=/app/data/zap_results
@@ -43,8 +47,6 @@ services:
   redis:
     image: redis:7
     container_name: openvulnscan-redis
-    ports:
-      - "6379:6379"
 
   worker:
     build:
@@ -55,6 +57,7 @@ services:
       - .:/app
       - zap_results:/app/data/zap_results
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ZAP_API_URL=http://zap:8090
@@ -71,6 +74,7 @@ services:
       - .:/app
       - zap_results:/app/data/zap_results
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     depends_on:
