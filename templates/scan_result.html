@@ -1,91 +1,33 @@
 {% extends "base.html" %}
 {% block content %}
-<h2 class="text-xl font-semibold mb-4">Scan Results for {{ scan.targets | join(', ') }}</h2>
-<p><strong>Status:</strong> {{ scan.status }}</p>
-<p><strong>Started At:</strong> {{ scan.started_at.strftime('%Y-%m-%d %H:%M:%S') }}</p>
-<p><strong>Completed At:</strong> 
-    {% if scan.completed_at %}
-        {{ scan.completed_at.strftime('%Y-%m-%d %H:%M:%S') }}
-    {% else %}
-        Not completed yet
-    {% endif %}
-</p>
+<div class="max-w-7xl mx-auto px-4">
+<h2 class="text-xl font-semibold mb-2">Scan results for {{ report.targets | join(', ') }}</h2>
+<p>Status: <strong>{{ scan.status }}</strong>{% if scan.scan_type == 'discovery' %} (discovery){% endif %}</p>
+<p class="my-3">{% for name, n in report.counts.items() %}<span class="mr-4">{{ name }}: <strong>{{ n }}</strong></span>{% endfor %}</p>
 
-{% if scan.scan_type == "discovery" %}
-  <h3 class="text-lg font-medium mt-6 mb-2">Discovered Hosts</h3>
-  <ul class="list-disc list-inside mb-4">
-    {% for host in scan.raw_data %}
-      <li>{{ host.ip }} ({{ host.status }})</li>
-    {% endfor %}
-  </ul>
+{% if scan.scan_type == 'discovery' %}
+<ul>{% for h in scan.raw_data or [] %}<li>{{ h.ip }} ({{ h.status }})</li>{% endfor %}</ul>
+{% else %}
+<h3 class="text-lg font-medium mt-4">Findings</h3>
+{% for i in report.issues %}
+<div class="border rounded bg-white p-3 my-2">
+  <p><strong>{{ i.severity }}{% if i.score is not none %} ({{ i.score }}){% endif %}</strong> {{ i.id }}</p>
+  <p class="text-sm">{{ i.affected | join(', ') }}</p>
+  <p class="text-sm">{{ i.title }}</p>
+  {% if i.remediation %}<p class="text-sm text-gray-600">{{ i.remediation }}</p>{% endif %}
+</div>
+{% else %}
+<p>No findings were returned. This does not mean the target is free of vulnerabilities.</p>
+{% endfor %}
+
+<h3 class="text-lg font-medium mt-4">Hosts and services</h3>
+{% for h in report.hosts %}
+<p class="mt-2"><strong>{{ h.host }}</strong> {{ h.hostname }} {{ h.os }}{% if h.web %} web application scan (ZAP){% endif %}</p>
+<ul class="text-sm">{% for s in h.services %}
+  <li>{{ s.port }}/{{ s.protocol or 'tcp' }} {{ s.service }}: {{ s.product }} {{ s.version }} ({{ s.assessment }})</li>
+{% endfor %}</ul>
+{% endfor %}
 {% endif %}
-
-<h3 class="text-lg font-medium mt-6 mb-2">Findings</h3>
-<table class="table-auto border-collapse border border-gray-300 w-full text-sm">
-    <thead class="bg-gray-100">
-        <tr>
-            <th class="border px-4 py-2">IP Address</th>
-            <th class="border px-4 py-2">Hostname</th>
-            <th class="border px-4 py-2">Port</th>
-            <th class="border px-4 py-2">CVE ID</th>
-            <th class="border px-4 py-2">CVE Summary</th>
-            <th class="border px-4 py-2">CVSS Score</th>
-            <th class="border px-4 py-2">Criticality</th>
-            <th class="border px-4 py-2">Description</th>
-            <th class="border px-4 py-2">Severity</th>
-            <th class="border px-4 py-2">Remediation</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for finding in scan.raw_data %}
-            {% if finding.vulnerabilities and finding.vulnerabilities|length > 0 %}
-                {% for vuln in finding.vulnerabilities %}
-                    <tr>
-                        <td class="border px-4 py-2">{{ finding.ip or 'N/A' }}</td>
-                        <td class="border px-4 py-2">{{ finding.hostname or 'N/A' }}</td>
-                        <td class="border px-4 py-2">
-                            {% if finding.open_ports %}
-                                {{ finding.open_ports | map(attribute='port') | join(', ') }}
-                            {% else %}
-                                N/A
-                            {% endif %}
-                        </td>
-                        <td class="border px-4 py-2">{{ vuln.id }}</td>
-                        <td class="border px-4 py-2">{{ vuln.summary or "N/A" }}</td>
-                        <td class="border px-4 py-2">{{ vuln.cvss or "N/A" }}</td>
-                        <td class="border px-4 py-2">{{ vuln.criticality or "N/A" }}</td>
-                        <td class="border px-4 py-2">{{ vuln.description }}</td>
-                        <td class="border px-4 py-2">{{ vuln.severity or "N/A" }}</td>
-                        <td class="border px-4 py-2">
-                            {% if vuln.remediation and vuln.remediation.startswith('http') %}
-                                <a href="{{ vuln.remediation }}" target="_blank">Remediation Link</a>
-                            {% else %}
-                                {{ vuln.remediation or "N/A" }}
-                            {% endif %}
-                        </td>
-                    </tr>
-                {% endfor %}
-            {% else %}
-                <!-- For discovery scan: show host and status even if no vulnerabilities -->
-                <tr>
-                    <td class="border px-4 py-2">{{ finding.ip or 'N/A' }}</td>
-                    <td class="border px-4 py-2">{{ finding.hostname or 'N/A' }}</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">N/A</td>
-                    <td class="border px-4 py-2">{{ finding.status or 'N/A' }}</td>
-                </tr>
-            {% endif %}
-        {% endfor %}
-    </tbody>
-</table>
-
-<div class="mt-6 space-x-4">
-    <a href="/scan/{{ scan_id }}/pdf" class="text-blue-600 underline">Download PDF Report</a>
-    <a href="/" class="text-blue-600 underline">Back to Scan History</a>
+<p class="mt-6"><a class="text-blue-600 underline" href="/scan/{{ scan.id }}/pdf">Download PDF report</a></p>
 </div>
 {% endblock %}

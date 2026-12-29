@@ -75,8 +75,7 @@ class NmapRunner:
             stdout, stderr = process.communicate()
             
             if process.returncode != 0:
-                logger.error(f"Nmap scan failed: {stderr}")
-                return []
+                raise RuntimeError(f"Nmap scan failed: {stderr}")
                 
             # Parse the output to get findings
             return self._parse_nmap_output(stdout)
@@ -85,9 +84,6 @@ class NmapRunner:
             logger.error("Nmap not found.")
             raise RuntimeError("Nmap not found. Please ensure Nmap is installed and in your PATH.")
 
-        except Exception as e:
-            logger.error(f"Error executing Nmap scan: {str(e)}")
-            return [{"error": f"Error executing Nmap scan: {str(e)}"}]
     
     def _parse_nmap_output(self, output: str) -> List[Dict[str, Any]]:
         results = []
@@ -120,27 +116,30 @@ class NmapRunner:
                 os_name = os_elem.get('name') if os_elem is not None else None
 
                 vulnerabilities = []
-                for script in host.findall('.//script'):
-                    script_id = script.get('id', '')
-                    output = script.get('output', '').strip()
-                    if script_id == 'vulners' and output:
-                        # Try to extract CVEs from the output
-                        cves = re.findall(r'CVE-\d{4}-\d{4,7}', output)
-                        for cve in cves:
-                            vulnerabilities.append({
-                                "id": cve,
-                                "description": f"Detected by vulners script: {cve}"
-                            })
                 services = []
-                for port in host.findall(".//port"):
-                    state = port.find("state")
-                    if state is not None and state.get("state") == "open":
-                        service = port.find("service")
-                        services.append({
-                            "port": int(port.get("portid")),
-                            "service": service.get("name") if service is not None else "",
-                            "product": service.get("product") if service is not None else ""
-                        })
+                for port in host.findall("./ports/port"):
+                    if port.find("state").get("state") != "open":
+                        continue
+                    service = port.find("service")
+                    info = service.attrib if service is not None else {}
+                    number = int(port.get("portid"))
+                    found = {}
+                    for script in port.findall("script"):
+                        if script.get("id") == "vulners":
+                            for cve, score in re.findall(r"(CVE-\d{4}-\d{4,7})(?:\s+(\d+(?:\.\d+)?))?", script.get("output", "")):
+                                found[cve] = found.get(cve) or score
+                    for cve, score in found.items():
+                        vulnerabilities.append({"id": cve, "port": number, "severity": score or None,
+                                                "description": f"Version match reported by vulners: {cve}"})
+                    if found:
+                        assessment = "possible CVEs listed, verify"
+                    elif info.get("product") and info.get("version"):
+                        assessment = "no CVEs returned, verify manually"
+                    else:
+                        assessment = "not assessed, verify manually"
+                    services.append({"port": number, "protocol": port.get("protocol"),
+                                     "service": info.get("name", ""), "product": info.get("product", ""),
+                                     "version": info.get("version", ""), "assessment": assessment})
                 web_tech = None
                 for svc in services:
                     if svc["service"] in ("http", "https"):

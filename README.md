@@ -87,10 +87,16 @@ A simple vulnerability scanning application built with FastAPI.
 - Logout now clears the login cookie.
 - Agent reports that include CVEs no longer fail.
 
+### Findings and report update
+
+- Full scans run Nmap once and honor the port selection.
+- The scan page and PDF share one findings model, sorted by severity, and include web (ZAP) results.
+- Each service lists its product, version and whether it could be assessed.
+- Fixed the garbled PDF title and the crash on non-Latin-1 text (unsupported characters print as `?`).
+- Scans saved before this update lack service details. Run them again.
+
 **Known issues**
-- Web (ZAP) scan results are missing from the PDF report.
-- Full scans run Nmap twice, and the second pass ignores the port selection.
-- The PDF can fail on non-Latin-1 characters in CVE summaries.
+- Vulners returns nothing for some products, and this cannot be told apart from a failed lookup.
 - The downloadable agent's own severity scoring is unreliable.
 
 ---
