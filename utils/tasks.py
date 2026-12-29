@@ -81,22 +81,37 @@ def run_parallel_scans(scan_id, targets):
     # Flatten any nested results
     return [item for sublist in results for item in (sublist if isinstance(sublist, list) else [sublist])]
 
-def process_cves(finding):
-    """Extract CVE IDs from finding raw data and insert into the database."""
-    session = SessionLocal()
+def save_findings(scan_id, findings):
+    """Store one scan's results and mark it completed."""
+    db = SessionLocal()
     try:
-        raw_data = json.loads(finding.raw_data)
-        cve_ids = list({vuln['id'] for vuln in raw_data.get('vulnerabilities', [])})
-        for cve_id in cve_ids:
-            cve_entry = CVE(cve_id=cve_id, finding_id=finding.id)
-            session.add(cve_entry)
-        session.commit()
-        logger.info(f"Committed {len(cve_ids)} CVEs for finding {finding.id}")
-    except Exception as e:
-        logger.error(f"Error committing CVEs for finding {finding.id}: {e}")
-        session.rollback()
+        for finding in findings:
+            vulns = finding.get("vulnerabilities", [])
+            row = Finding(scan_id=scan_id, ip_address=finding.get("ip"), hostname=finding.get("hostname"),
+                          raw_data=json.dumps(finding),
+                          description=", ".join(v.get("description", "") for v in vulns))
+            db.add(row)
+            db.flush()
+            for vuln in {v["id"]: v for v in vulns}.values():
+                db.add(CVE(cve_id=vuln["id"], finding_id=row.id, severity=vuln.get("severity"),
+                           summary=vuln.get("title"), remediation=vuln.get("remediation")))
+        scan = db.query(Scan).filter(Scan.id == scan_id).first()
+        if scan:
+            scan.raw_data = findings
+            scan.status = "completed"
+            scan.completed_at = datetime.utcnow()
+        db.commit()
+        send_syslog_message(json.dumps(findings), db)
     finally:
-        session.close()
+        db.close()
+
+def set_status(scan_id, status):
+    db = SessionLocal()
+    try:
+        db.query(Scan).filter(Scan.id == scan_id).update({"status": status})
+        db.commit()
+    finally:
+        db.close()
 
 def enrich_cve_descriptions():
     """Fetch and update CVE descriptions for CVEs missing summaries."""
@@ -115,7 +130,7 @@ def enrich_cve_descriptions():
             try:
                 if details and details["description"]:
                     cve.summary = details["description"]
-                    cve.severity = details.get("severity")
+                    cve.severity = details.get("severity") or cve.severity
                     cve.remediation = details.get("remediation")
                     session.add(cve)
                 else:
@@ -147,57 +162,22 @@ def scan_to_dict(scan):
         "completed_at": str(scan.completed_at)
     }
 
+def scan_and_store(scan_id, targets, ports=None):
+    set_status(scan_id, "running")
+    try:
+        findings = NmapRunner(targets, ports=ports).run()
+        for finding in findings:
+            ensure_asset_exists(finding["ip"], last_scanned=datetime.utcnow())
+        save_findings(scan_id, findings)
+    except Exception as e:
+        logger.error(f"Scan {scan_id} failed: {e}", exc_info=True)
+        set_status(scan_id, "failed")
+        return
+    enrich_cve_descriptions()
+
 @shared_task
 def run_scan(scan_data: dict):
-    """
-    Run scan on given targets, store findings, process CVEs,
-    update scan status, and enrich CVE descriptions.
-    """
-    scan_id = scan_data['scan_id']
-    targets = scan_data['targets']
-    logger.info(f"Running scan {scan_id} on targets: {targets}")
-
-    findings = run_parallel_scans(scan_id, targets)
-    for target in targets:
-        ensure_asset_exists(target, last_scanned=datetime.utcnow())
-    # Ensure findings is a flat list
-    if any(isinstance(f, list) for f in findings):
-        findings = [item for sublist in findings for item in sublist]
-
-    logger.info(f"Findings for scan {scan_id}: {findings}")
-
-    db = SessionLocal()
-    try:
-        for finding in findings:
-            if not isinstance(finding, dict):
-                logger.error(f"Skipping finding because it is not a dict: {finding}")
-                continue
-            db_finding = Finding(
-                scan_id=scan_id,
-                ip_address=finding.get("ip"),
-                hostname=finding.get("hostname"),
-                raw_data=json.dumps(finding),
-                description=", ".join(vuln.get("description", "") for vuln in finding.get("vulnerabilities", []))
-            )
-            db.add(db_finding)
-            db.commit()  # Commit to get finding ID for CVE linking
-            process_cves(db_finding)
-
-        # Update scan status to completed
-        db_scan = db.query(Scan).filter(Scan.id == scan_id).first()
-        if db_scan:
-            db_scan.status = 'completed'
-            db_scan.completed_at = datetime.now(pytz.timezone(get_system_timezone()))
-            db.commit()
-            
-    except Exception as e:
-        logger.error(f"Error saving findings or updating scan status: {e}", exc_info=True)
-        db.rollback()
-    finally:
-        send_syslog_message(json.dumps(findings), db)
-        db.close()
-
-    enrich_cve_descriptions()
+    scan_and_store(scan_data['scan_id'], scan_data['targets'])
 
 @shared_task
 def schedule_scan(scan_data: dict):
@@ -317,78 +297,7 @@ def run_nmap_discovery(scan_id: int, target: str):
 
 @shared_task
 def run_nmap_scan(scan_id: str, target: str, ports: str = None):
-    """
-    Run full Nmap scan and hand off results to run_scan task.
-    """
-    session = SessionLocal()
-    try:
-        scan = session.query(Scan).filter(Scan.id == scan_id).first()
-        if not scan:
-            logger.error(f"Scan ID {scan_id} not found.")
-            return
-
-        scan.status = "running"
-        session.commit()
-
-        # Always decode scan.targets to a list
-        targets = scan.targets
-        if isinstance(targets, str):
-            try:
-                targets = json.loads(targets)
-            except Exception:
-                targets = [targets]
-        logger.info(f"Decoded targets for scan {scan_id}: {targets} (type: {type(targets)})")
-        logger.info(f"Running Nmap scan for targets: {targets}")
-        try:
-            nmap_runner = NmapRunner(targets, ports=ports)  # Pass the full list
-            findings = nmap_runner.run()
-            update_targets = set()
-            for finding in findings:
-                ip = finding.get("ip")
-                if ip:
-                    ensure_asset_exists(ip, last_scanned=datetime.utcnow())
-                    update_targets.add(ip)
-            scan = session.query(Scan).filter(Scan.id == scan_id).first()
-            if scan:
-                existing_tagets= []
-                if isinstance(scan.targets, str):
-                    try:
-                        existing_tagets = json.loads(scan.targets)
-                    except Exception:
-                        existing_tagets = [scan.targets]
-                elif isinstance(scan.targets, list):
-                    existing_tagets = scan.targets
-                all_targets = list(set(existing_tagets) | set(update_targets))
-
-                scan.targets = json.dumps(all_targets)  # Store as JSON string
-                session.commit()
-        except Exception as e:
-            logger.error(f"Error running Nmap scan for targets {targets}: {e}", exc_info=True)
-            scan.status = "failed"
-            session.commit()
-            return
-        for t in targets:
-            ensure_asset_exists(t)
-
-        # Pass all targets to run_scan
-        run_scan.delay({"scan_id": scan_id, "targets": targets})
-
-        send_syslog_message(json.dumps({
-            "id": scan.id,
-            "targets": scan.targets,
-            "status": scan.status,
-            "started_at": str(scan.started_at),
-            "completed_at": str(scan.completed_at),
-            "findings": findings
-        }), session)
-
-    except Exception as e:
-        logger.error(f"Error during Nmap scan for {scan_id}: {e}", exc_info=True)
-        if scan:
-            scan.status = "failed"
-            session.commit()
-    finally:
-        session.close()
+    scan_and_store(scan_id, [target], ports)
 
 @shared_task
 def run_zap_scan(scan_id: int, zap_output_path: str = None, target_url: str = None):
@@ -476,8 +385,10 @@ def run_zap_scan(scan_id: int, zap_output_path: str = None, target_url: str = No
             "vulnerabilities": [
                 {
                     "id": alert.get('alertRef', 'ZAP-' + str(idx)),
+                    "title": alert.get('alert') or alert.get('name'),
                     "description": alert.get('description', ''),
-                    "severity": alert.get('risk', 'Unknown')
+                    "severity": alert.get('risk', 'Unknown'),
+                    "remediation": alert.get('solution', '')
                 }
                 for idx, alert in enumerate(alerts)
             ]
@@ -487,24 +398,7 @@ def run_zap_scan(scan_id: int, zap_output_path: str = None, target_url: str = No
         with open(zap_output_path, "w") as f:
             json.dump(findings, f)
         
-        # Update scan record
-        scan.raw_data = findings
-        scan.status = "completed"
-        scan.completed_at = datetime.now(pytz.timezone(get_system_timezone()))
-        session.commit()
-
-        # Create findings records
-        for finding in findings:
-            db_finding = Finding(
-                scan_id=scan_id,
-                ip_address=finding['ip'],
-                hostname=finding['hostname'],
-                raw_data=json.dumps(finding),
-                description="\n".join(v['description'] for v in finding['vulnerabilities'])
-            )
-            session.add(db_finding)
-            send_syslog_message(json.dumps(finding), session)
-        session.commit()
+        save_findings(scan_id, findings)
 
     except Exception as e:
         logger.error(f"Error running ZAP scan for scan_id {scan_id}: {e}", exc_info=True)

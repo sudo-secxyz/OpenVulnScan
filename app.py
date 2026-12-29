@@ -30,7 +30,7 @@ from models.package import Package
 from models.cve import CVE
 from services.scan_service import start_scan_task
 from utils.report_generator import generate_scan_report
-from utils.cvss_score import extract_cvss_score
+from utils.findings import build_report
 from utils.security import enforce_auth, check_target
 import secrets
 from config import TEMPLATES_DIR, STATIC_DIR, initialize_directories, setup_logging
@@ -208,60 +208,12 @@ async def create_scan(scan_request: ScanRequest, db: Session = Depends(get_db)):
 
 
 @protected_router.get("/scan/{scan_id}", response_class=HTMLResponse)
-def scan_detail(scan_id: str, request: Request, user: BasicUser = Depends(get_current_user)):
-    db = SessionLocal()
-    try:
-        scan = db.query(Scan).filter(Scan.id == scan_id).first()
-        if not scan:
-            raise HTTPException(status_code=404, detail="Scan not found")
-        scan.targets = json.loads(scan.targets)
-        if scan.raw_data is None:
-            scan.raw_data = []
-        if isinstance(scan.raw_data, str):
-            try:
-                scan.raw_data = json.loads(scan.raw_data)
-            except json.JSONDecodeError:
-                scan.raw_data = []
-
-        # Attach CVE details (severity, remediation) to each vulnerability
-        for finding in scan.raw_data:
-            if isinstance(finding, dict):
-                vulns = finding.get("vulnerabilities", [])
-            elif isinstance(finding, list):
-                vulns = finding  # or handle as needed
-            else:
-                vulns = []
-                # Now you can process vulns
-            for vuln in vulns:
-                cve = get_cve_by_id(db, vuln["id"])
-                vuln["summary"] = cve.summary if cve and cve.summary else "No summary available"
-                vuln["severity"] = cve.severity if cve and cve.severity else "N/A"
-                vuln["remediation"] = cve.remediation if cve and cve.remediation else "N/A"
-                cvss_score = extract_cvss_score(getattr(cve, "cvss", cve.severity if cve else None))
-                vuln["cvss"] = cvss_score if cvss_score is not None else "N/A"
-                vuln["criticality"] = (
-                    "Critical" if cvss_score and cvss_score >= 9 else
-                    "High" if cvss_score and cvss_score >= 7 else
-                    "Medium" if cvss_score and cvss_score >= 4 else
-                    "Low" if cvss_score and cvss_score > 0 else
-                    "N/A"
-                )
-        scan.raw_data = normalize_scan_data(scan)
-        return templates.TemplateResponse("scan_result.html", {
-            "request": request,
-            "scan": {
-                "id": scan.id,
-                "targets": scan.targets,
-                "status": scan.status,
-                "started_at": scan.started_at,
-                "completed_at": scan.completed_at,
-                "raw_data": scan.raw_data
-            },
-            "scan_id": scan_id,
-            "current_user": user,
-        })
-    finally:
-        db.close()
+def scan_detail(scan_id: str, request: Request, user: BasicUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    scan = db.query(Scan).filter(Scan.id == scan_id).first()
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return templates.TemplateResponse("scan_result.html", {
+        "request": request, "scan": scan, "report": build_report(scan), "current_user": user})
 
 @protected_router.get("/scan/{scan_id}/pdf", response_class=FileResponse)
 def get_scan_pdf(scan_id: str, db: Session = Depends(get_db)):

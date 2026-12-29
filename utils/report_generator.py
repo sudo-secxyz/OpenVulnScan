@@ -1,62 +1,67 @@
-# utils/report_generator.py
-from fpdf import FPDF
 import os
-import json
-from typing import Optional
-from sqlalchemy.orm import Session
-from models.scan import Scan
-from database.db_manager import SessionLocal
+
+from fpdf import FPDF
+
 from config import DATA_DIR
+from utils.findings import build_report
 
-def safe_parse_targets(targets):
-    try:
-        parsed = json.loads(targets)
-        # Flatten the list if necessary
-        if isinstance(parsed, list):
-            return [str(item) for sublist in parsed for item in (sublist if isinstance(sublist, list) else [sublist])]
-        return [str(parsed)]
-    except Exception:
-        return [str(targets)]  # Ensure that any target is a string
 
-def generate_scan_report(scan: Scan) -> Optional[str]:
-    """Generate a PDF report for a scan"""
+def _clean(value):
+    # The built-in PDF fonts only cover Latin-1.
+    text = str(value)
+    for old, new in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2013", "-"), ("\u2014", "-")):
+        text = text.replace(old, new)
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
+def generate_scan_report(scan):
     if not scan:
         return None
-
+    report = build_report(scan)
     pdf = FPDF()
+    pdf.set_auto_page_break(True, 15)
     pdf.add_page()
-    try:
-        pdf.set_font("Arial", size=12)
-    except RuntimeError:
-        pdf.set_font("Helvetica", size=12)  # fallback font
 
-    pdf.set_title(f"Scan Report: {scan.id}")
-    pdf.set_author("OpenVulnScan")
+    def line(text, size=10, style=""):
+        pdf.set_font("Arial", style, size)
+        pdf.multi_cell(0, 6, _clean(text))
 
-    pdf.cell(200, 10, txt=f"Scan Report for {', '.join(scan.targets or [])}", ln=True, align='C')
-    pdf.ln(10)
+    def heading(text):
+        pdf.ln(4)
+        line(text, 13, "B")
 
-    pdf.cell(200, 10, txt=f"Status: {scan.status}", ln=True)
-    pdf.cell(200, 10, txt=f"Started At: {scan.started_at.isoformat() if scan.started_at else 'Unknown'}", ln=True)
-    pdf.cell(200, 10, txt=f"Completed At: {scan.completed_at.isoformat() if scan.completed_at else 'In Progress'}", ln=True)
-    pdf.ln(10)
+    line("Scan Report: " + ", ".join(report["targets"]), 16, "B")
+    line(f"Status: {scan.status}")
+    for label, value in (("Started", scan.started_at), ("Completed", scan.completed_at)):
+        line(f"{label}: {value.strftime('%Y-%m-%d %H:%M') if value else 'Not recorded'}")
 
-    # Iterate over findings
-    for finding in scan.findings:
-        pdf.cell(200, 10, txt=f"IP Address: {finding.ip_address}", ln=True)
-        pdf.cell(200, 10, txt=f"Hostname: {finding.hostname}", ln=True)
+    heading("Summary")
+    line(", ".join(f"{k}: {v}" for k, v in report["counts"].items()))
+    line("Results rely on version detection and automated checks. An empty list does not show that a host "
+         "is free of vulnerabilities. UDP ports are not scanned.")
 
-        pdf.cell(200, 10, txt="Open Ports:", ln=True)
-        for port in json.loads(finding.raw_data).get("open_ports", []):
-            pdf.cell(200, 10, txt=f"  - {port['port']}/{port['protocol']} ({port['service']})", ln=True)
+    heading("Findings")
+    if not report["issues"]:
+        line("No findings were returned. See the service list for what could not be assessed.")
+    for issue in report["issues"]:
+        score = f" (CVSS {issue['score']})" if issue["score"] is not None else ""
+        line(f"{issue['severity']}{score}: {issue['id']}", 11, "B")
+        line("Affected: " + ", ".join(issue["affected"]))
+        line(issue["title"][:600])
+        if issue["remediation"]:
+            line("Reference / fix: " + issue["remediation"][:600])
+        pdf.ln(2)
 
-        pdf.cell(200, 10, txt="Vulnerabilities:", ln=True)
-        for cve in finding.cves:
-            pdf.cell(200, 10, txt=f"  - ID: {cve.cve_id}", ln=True)
-            pdf.cell(200, 10, txt=f"    Summary: {cve.summary or 'No summary available'}", ln=True)
-            pdf.cell(200, 10, txt=f"    Severity: {cve.severity or 'Unknown'}", ln=True)
-
-        pdf.ln(10)
+    heading("Hosts and services")
+    for host in report["hosts"]:
+        line(" ".join(filter(None, [host["host"], host["hostname"], host["os"]])), 11, "B")
+        if host["web"]:
+            line("Web application scan (ZAP)")
+        elif not host["services"]:
+            line("No open ports detected in the scanned range")
+        for s in host["services"]:
+            product = " ".join(filter(None, [s.get("product"), s.get("version")])) or "version not identified"
+            line(f"{s['port']}/{s.get('protocol', 'tcp')} {s.get('service', '')} - {product} - {s.get('assessment', '')}")
 
     filename = os.path.join(DATA_DIR, f"scan_{scan.id}_report.pdf")
     pdf.output(filename)
