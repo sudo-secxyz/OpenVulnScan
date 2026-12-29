@@ -2,9 +2,11 @@ import os
 from pathlib import Path
 
 from fpdf import FPDF
+from PIL import Image
 
 from config import DATA_DIR
 from utils.findings import build_report
+from utils import branding
 
 
 def _clean(value):
@@ -21,6 +23,8 @@ COLORS = {"Critical": (153, 27, 27), "High": (194, 65, 12), "Medium": (161, 98, 
 
 
 class Report(FPDF):
+    prepared_by = ""
+
     def header(self):
         if self.page_no() == 1:
             return
@@ -32,7 +36,8 @@ class Report(FPDF):
     def footer(self):
         self.set_y(-12)
         self.set_font("Arial", "", 8)
-        self.cell(0, 6, f"Prepared by sudo-sec (sudo-sec.xyz) - Page {self.page_no()}", 0, 0, "C")
+        by = f"Prepared by {self.prepared_by} - " if self.prepared_by else ""
+        self.cell(0, 6, _clean(f"{by}Page {self.page_no()}"), 0, 0, "C")
 
 
 def generate_scan_report(scan):
@@ -40,7 +45,9 @@ def generate_scan_report(scan):
         return None
     report = build_report(scan)
     targets = ", ".join(report["targets"])
+    brand = branding.load()
     pdf = Report()
+    pdf.prepared_by = brand["prepared_by"]
     pdf.set_auto_page_break(True, 18)
 
     def line(text, size=10, style="", color=(0, 0, 0), align="L"):
@@ -61,14 +68,19 @@ def generate_scan_report(scan):
 
     # Cover
     pdf.add_page()
-    pdf.image(str(LOGOS / "sudo-sec.png"), 85, 35, 40)
+    if brand["logo"]:
+        with Image.open(brand["logo"]) as image:
+            width, height = image.size
+        scale = min(70 / width, 45 / height)
+        pdf.image(str(brand["logo"]), (210 - width * scale) / 2, 30, width * scale, height * scale)
     pdf.set_y(90)
     line("Vulnerability Assessment Report", 22, "B", align="C")
     pdf.ln(4)
     line(targets, 13, align="C")
     line(day(scan.completed_at or scan.started_at), 11, align="C")
     pdf.ln(8)
-    line("Prepared by sudo-sec", 12, "B", align="C")
+    if brand["prepared_by"]:
+        line(f"Prepared by {brand['prepared_by']}", 12, "B", align="C")
     line("Confidential. For the intended recipient only.", 9, align="C")
     pdf.image(str(LOGOS / "openvulnscan.png"), 80, 210, 50)
 

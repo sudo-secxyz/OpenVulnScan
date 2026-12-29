@@ -97,6 +97,7 @@ A simple vulnerability scanning application built with FastAPI.
 
 ### Client report
 
+- Optional "Prepared by" name and logo, set by an admin at `/admin/branding`.
 - New PDF layout with cover, executive summary, scope, findings with evidence and remediation.
 - Findings can be marked as false positives, annotated and given your own remediation text on the scan page. Choices apply to that scan only.
 
