@@ -1,3 +1,4 @@
+from fastapi import File, UploadFile
 # app.py
 from fastapi import FastAPI, BackgroundTasks, Depends, HTTPException, Request, status, APIRouter, Form
 from fastapi.responses import HTMLResponse, FileResponse, Response, RedirectResponse, JSONResponse
@@ -31,6 +32,8 @@ from models.cve import CVE
 from services.scan_service import start_scan_task
 from utils.report_generator import generate_scan_report
 from utils.findings import build_report
+from utils import branding
+from models.review import FindingReview
 from utils.security import enforce_auth, check_target
 import secrets
 from config import TEMPLATES_DIR, STATIC_DIR, initialize_directories, setup_logging
@@ -214,6 +217,34 @@ def scan_detail(scan_id: str, request: Request, user: BasicUser = Depends(get_cu
         raise HTTPException(status_code=404, detail="Scan not found")
     return templates.TemplateResponse("scan_result.html", {
         "request": request, "scan": scan, "report": build_report(scan), "current_user": user})
+
+@protected_router.get("/admin/branding", response_class=HTMLResponse)
+def branding_page(request: Request, user: BasicUser = Depends(get_current_user)):
+    return templates.TemplateResponse("branding.html", {"request": request, "brand": branding.load(), "current_user": user})
+
+@protected_router.post("/admin/branding")
+def update_branding(prepared_by: str = Form(""), remove_logo: bool = Form(False),
+                    logo: UploadFile = File(None), user: BasicUser = Depends(get_current_user)):
+    if logo and logo.filename:
+        try:
+            branding.save_logo(logo.file.read(branding.MAX_BYTES + 1))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    elif remove_logo:
+        branding.LOGO.unlink(missing_ok=True)
+    branding.save_name(prepared_by)
+    return RedirectResponse("/admin/branding", status_code=303)
+
+@protected_router.post("/scan/{scan_id}/review")
+def review_finding(scan_id: str, issue_id: str = Form(...), false_positive: bool = Form(False),
+                   note: str = Form(""), remediation: str = Form(""),
+                   user: BasicUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not db.query(Scan).filter(Scan.id == scan_id).first():
+        raise HTTPException(status_code=404, detail="Scan not found")
+    db.merge(FindingReview(scan_id=scan_id, issue_id=issue_id, false_positive=false_positive,
+                           note=note.strip(), remediation=remediation.strip()))
+    db.commit()
+    return RedirectResponse(f"/scan/{scan_id}", status_code=303)
 
 @protected_router.get("/scan/{scan_id}/pdf", response_class=FileResponse)
 def get_scan_pdf(scan_id: str, db: Session = Depends(get_db)):

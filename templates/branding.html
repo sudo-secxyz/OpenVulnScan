@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-xl mx-auto px-4">
+<h2 class="text-xl font-semibold mb-2">Report branding</h2>
+<p class="text-sm mb-4">Both are optional. Leave them empty for an unbranded report.</p>
+<form method="post" action="/admin/branding" enctype="multipart/form-data">
+  <label class="block">Prepared by
+    <input type="text" name="prepared_by" maxlength="120" value="{{ brand.prepared_by }}" class="border rounded w-full p-1">
+  </label>
+  <label class="block mt-3">Logo (PNG or JPEG, up to 2 MB)
+    <input type="file" name="logo" accept="image/png,image/jpeg" class="block">
+  </label>
+  {% if brand.logo %}<label class="block mt-2"><input type="checkbox" name="remove_logo" value="true"> Remove the current logo</label>{% endif %}
+  <button class="bg-blue-600 text-white rounded px-3 py-1 mt-3">Save</button>
+</form>
+</div>
+{% endblock %}
