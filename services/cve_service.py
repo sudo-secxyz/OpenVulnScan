@@ -23,7 +23,11 @@ def get_cve_details(cve_id: str) -> dict:
             remediation = None
 
             if "severity" in vuln and vuln["severity"]:
-                severity = vuln["severity"][0].get("type") + ": " + vuln["severity"][0].get("score")
+                ranked = {s.get("type"): s.get("score") for s in vuln["severity"]}
+                for kind in ("CVSS_V3", "CVSS_V4", "CVSS_V2"):
+                    if ranked.get(kind):
+                        severity = f"{kind}: {ranked[kind]}"
+                        break
             if "references" in vuln and vuln["references"]:
                 remediation = vuln["references"][0].get("url")
 

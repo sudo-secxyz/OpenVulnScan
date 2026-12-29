@@ -12,6 +12,10 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-false}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ZAP_RESULTS_DIR=/app/data/zap_results
@@ -24,8 +28,6 @@ services:
     image: redis:7
     container_name: openvulnscan-redis
     restart: always
-    ports:
-      - "6379:6379"
 
   zap:
     image: ghcr.io/zaproxy/zaproxy:stable
@@ -66,6 +68,7 @@ services:
       - default
       - scan_net
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - ZAP_API_URL=http://zap:8080
@@ -83,6 +86,7 @@ services:
       - .:/app
       - zap_results:/app/data/zap_results  # Shared volume for ZAP results
     environment:
+      - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
     depends_on:

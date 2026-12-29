@@ -5,29 +5,40 @@ A simple vulnerability scanning application built with FastAPI.
 
 ## Setup
 
-1. Install dependencies:
+1. Create your environment file:
    ```bash
-   pip install -r requirements.txt
+   cp .env.example .env
+   openssl rand -hex 32   # run once for SECRET_KEY, again for AGENT_TOKEN
    ```
 
-2. Run the application:
-   ```bash
-   uvicorn app:app --reload
-   ```
-   OR
-   if running via docker:
-   Windows:
+   | Variable | Required | Purpose |
+   |----------|----------|---------|
+   | `SECRET_KEY` | Yes | Signs login cookies. At least 32 characters. |
+   | `ADMIN_PASSWORD` | No | Password for the admin account when it is first created. If blank, a random one is printed once in the web log. |
+   | `AGENT_TOKEN` | For agents | Shared token that agents must send. If blank, agent reports are rejected. |
+   | `ALLOW_REGISTRATION` | No | Set to `true` to allow self-registration. Off by default. |
+
+2. Start the stack with Docker.
+
+   Windows or macOS:
    ```bash
    docker compose -f docker-compose.winmac.yml up --build
    ```
 
    Linux:
-   ```cmd
+   ```bash
    docker compose -f docker-compose.linux.yml up --build
    ```
 
-3. Access the web interface:
-   [http://localhost:8000](http://localhost:8000)
+   To run without Docker you also need Nmap, Redis, ZAP and a Celery worker. Load `.env` into your shell first:
+   ```bash
+   pip install -r requirements.txt
+   set -a; . ./.env; set +a
+   uvicorn app:app
+   ```
+
+3. Open [http://localhost:8000](http://localhost:8000) and sign in as `admin@openvulnscan.local`.
+   If you did not set `ADMIN_PASSWORD`, find the generated one with `docker logs openvulnscan-web`.
    ![alt text](image-4.png)
    ![alt text](image-1.png)
    ![alt text](image-2.png)
@@ -51,13 +62,38 @@ A simple vulnerability scanning application built with FastAPI.
 - Detailed Asset listing
 
 ---
-## Default Login
-the default account is:
-```
-admin@openvulnscan.local
-   : admin123
-```
-:warning: **change after standing up.**  :warning:
+## Patch notes
+
+### Security and scoring update
+
+**Upgrading an existing install**
+1. Create `.env` as described in Setup. The app will not start without `SECRET_KEY`.
+2. Rebuild the containers so the new `cvss` dependency is installed.
+3. Change the admin password under Settings if it is still the old default. Existing accounts are not modified.
+4. Sign in again. Old sessions are no longer valid.
+5. Set `AGENT_TOKEN` on the server, then download the agent again on each host.
+
+**Breaking changes**
+- Pages and API calls require a login, apart from login, logout, registration, static files and the agent download.
+- Agent reports require the `X-Agent-Token` header.
+- SIEM configuration, settings updates and user management require the admin role.
+- Self-registration is off by default.
+- Redis and ZAP ports are no longer published by the compose files.
+- The Google login route is blocked. It did not create a session.
+
+**Fixed**
+- CVSS scores are calculated from the vector. Before, the CVSS version number (such as 3.1) could be shown as the score.
+- Targets that start with `-` or contain spaces are rejected.
+- Logout now clears the login cookie.
+- Agent reports that include CVEs no longer fail.
+
+**Known issues**
+- Web (ZAP) scan results are missing from the PDF report.
+- Full scans run Nmap twice, and the second pass ignores the port selection.
+- The PDF can fail on non-Latin-1 characters in CVE summaries.
+- The downloadable agent's own severity scoring is unreliable.
+
+---
 
 ## Web Interface Links
 
@@ -66,7 +102,7 @@ admin@openvulnscan.local
 | 🏠 Dashboard | [http://localhost:8000](http://localhost:8000) |
 | 📋 View Scan Results | `/scan/{scan_id}` |
 | 🧾 Download PDF Report | `/scan/{scan_id}/pdf` |
-| 📥 Download Agent Script | `/agent/download?openvulnscan_api=http://<server>:8000/agent/report` |
+| 📥 Download Agent Script | `/agent/download` |
 | 🗂 Agent Reports View | [http://localhost:8000/agent/reports](http://localhost:8000/agent/reports) |
 | Blog information | [https://sudo-sec.xyz/blog/tag/openvulnscan]|
 | User Guide| [https://sudo-sec.xyz/blog/openvulnscan-user-guide] |
@@ -80,41 +116,40 @@ admin@openvulnscan.local
 
 ### 🧪 Start a Scan
 
-```bash
-curl -X POST http://localhost:8000/scan \
--H "Content-Type: application/json" \
--d '{"targets": ["127.0.0.1", "example.com"]}'
-```
-
-### 📥 Download Agent Script
+Sign in first and reuse the cookie:
 
 ```bash
-curl -O "http://localhost:8000/agent/download?openvulnscan_api=http://localhost:8000/agent/report"
+curl -c cookies.txt -X POST http://localhost:8000/login \
+  --data-urlencode "email=admin@openvulnscan.local" \
+  --data-urlencode "password=$ADMIN_PASSWORD"
+
+curl -b cookies.txt -X POST http://localhost:8000/scan \
+  -H "Content-Type: application/json" \
+  -d '{"targets": ["127.0.0.1", "example.com"]}'
 ```
-openvulnscan_api=`change to the ip address of scanner if not localhost`
+
+### 📥 Download and run the agent
+
+Download from the address the agent should report to. That address is written into the script.
 
 ```bash
-mv download agent.py
-python3 agent.py
+curl -o agent.py http://<server>:8000/agent/download
+OPENVULNSCAN_AGENT_TOKEN=<your AGENT_TOKEN> python3 agent.py
 ```
 
-### 📤 Submit Agent Package Report
+The agent needs the `requests` and `distro` Python packages. Set the token in the cron entry too if you schedule it.
+
+### 📤 Submit an agent report manually
 
 ```bash
 curl -X POST http://localhost:8000/agent/report \
--H "Content-Type: application/json" \
--d '{
-  "hostname": "my-host",
-  "os": "Ubuntu 22.04",
-  "packages": [
-    {"name": "openssl", "version": "1.1.1"},
-    {"name": "curl", "version": "7.68.0"}
-  ]
-}'
+  -H "Content-Type: application/json" \
+  -H "X-Agent-Token: $AGENT_TOKEN" \
+  -d '{"hostname": "my-host", "os_info": "Ubuntu 22.04", "packages": [{"name": "openssl", "version": "1.1.1"}]}'
 ```
 
 ---
- 
+
 ## Project Structure
 
 - `app.py`: Main application entry point

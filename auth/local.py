@@ -6,6 +6,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 from passlib.hash import bcrypt
 from itsdangerous import URLSafeSerializer, BadSignature
 from fastapi.templating import Jinja2Templates
+import os
 from auth.dependencies import cookie_signer, get_current_user
 
 
@@ -64,6 +65,8 @@ def register_page(request: Request):
 
 @router.post("/register", tags=['auth'])
 def register(request: Request, email: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
+    if os.getenv("ALLOW_REGISTRATION", "").lower() != "true":
+        raise HTTPException(status_code=403, detail="Registration is disabled")
     if db.query(User).filter(User.email == email).first():
         return templates.TemplateResponse("register.html", {
             "request": request,
@@ -79,7 +82,7 @@ def register(request: Request, email: str = Form(...), password: str = Form(...)
 @router.get("/logout", tags=['auth'])
 def logout():
     response = RedirectResponse("/login", status_code=HTTP_303_SEE_OTHER)
-    response.delete_cookie("session_token")
+    response.delete_cookie("auth_token")
     return response
 
 # Admin routes protected by authentication

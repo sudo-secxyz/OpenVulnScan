@@ -11,6 +11,8 @@ from models.scan import Scan, ScanTask
 from models.schemas import ScanCreate
 from config import ZAP_RESULTS_DIR
 from uuid import uuid4
+from fastapi import HTTPException
+from utils.security import check_target
 import datetime
 import json
 import os
@@ -50,6 +52,10 @@ async def create_scan(
     db: Session = Depends(get_db),
     user: BasicUser = Depends(get_current_user)
 ):
+    try:
+        target = check_target(target)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     scan_id = str(uuid4())
     # Ensure targets is a Python list
     if isinstance(target, str):

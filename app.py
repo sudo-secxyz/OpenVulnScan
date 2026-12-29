@@ -30,6 +30,9 @@ from models.package import Package
 from models.cve import CVE
 from services.scan_service import start_scan_task
 from utils.report_generator import generate_scan_report
+from utils.cvss_score import extract_cvss_score
+from utils.security import enforce_auth, check_target
+import secrets
 from config import TEMPLATES_DIR, STATIC_DIR, initialize_directories, setup_logging
 from utils.settings import router as settings_router
 from utils.agent_router import router as AgentRouter
@@ -67,6 +70,8 @@ middleware = [
 
 # Initialize app
 app = FastAPI(title="OpenVulnScan", version="0.1.0", middleware=middleware)
+
+app.middleware("http")(enforce_auth)
 
 # Setup static and templates
 initialize_directories()
@@ -116,9 +121,13 @@ def create_default_admin():
     db: Session = SessionLocal()
     admin_email = "admin@openvulnscan.local"
     if not db.query(User).filter_by(email=admin_email).first():
+        password = os.getenv("ADMIN_PASSWORD")
+        if not password:
+            password = secrets.token_urlsafe(16)
+            print(f"Generated admin password (shown once): {password}")
         admin = User(
             email=admin_email,
-            hashed_password=bcrypt.hash("admin123"),
+            hashed_password=bcrypt.hash(password),
             is_admin=True,
             role="admin"
         )
@@ -157,6 +166,10 @@ from utils.tasks import run_scan, schedule_scan  # You’ll create `schedule_sca
 
 @app.post("/scan", response_model=ScanTaskResponse)
 async def create_scan(scan_request: ScanRequest, db: Session = Depends(get_db)):
+    try:
+        scan_request.targets = [check_target(t) for t in scan_request.targets]
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     scan_id = str(uuid4())
     status = "scheduled" if scan_request.scheduled_for else "running"
 
@@ -297,6 +310,7 @@ import requests
 import socket
 import platform
 import distro
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
@@ -413,7 +427,7 @@ def send_report(packages):
         "packages": enriched_packages
     }}
     
-    headers = {{"Content-Type": "application/json"}}
+    headers = {{"Content-Type": "application/json", "X-Agent-Token": os.getenv("OPENVULNSCAN_AGENT_TOKEN", "")}}
     try:
         response = requests.post(OPENVULNSCAN_API, headers=headers, json=payload)
         print("Report sent, status: " + str(response.status_code))
@@ -482,22 +496,3 @@ def normalize_scan_data(scan):
             for finding in scan.raw_data or []
         ]
     return []
-
-def extract_cvss_score(cvss_str):
-    """
-    Extracts the numeric CVSS score from a vector string.
-    Examples:
-      'CVSS_V3: 9.8 CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H' -> 9.8
-      '9.8' -> 9.8
-    """
-    import re
-    if not cvss_str:
-        return None
-    # Try to find a float in the string
-    match = re.search(r'([0-9]+\.[0-9]+)', cvss_str)
-    if match:
-        return float(match.group(1))
-    try:
-        return float(cvss_str)
-    except Exception:
-        return None
