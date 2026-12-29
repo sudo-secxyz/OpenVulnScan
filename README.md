@@ -95,6 +95,11 @@ A simple vulnerability scanning application built with FastAPI.
 - Fixed the garbled PDF title and the crash on non-Latin-1 text (unsupported characters print as `?`).
 - Scans saved before this update lack service details. Run them again.
 
+### Client report
+
+- New PDF layout with cover, executive summary, scope, findings with evidence and remediation.
+- Findings can be marked as false positives, annotated and given your own remediation text on the scan page. Choices apply to that scan only.
+
 **Known issues**
 - Vulners returns nothing for some products, and this cannot be told apart from a failed lookup.
 - The downloadable agent's own severity scoring is unreliable.

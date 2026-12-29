@@ -14,11 +14,32 @@
   <p><strong>{{ i.severity }}{% if i.score is not none %} ({{ i.score }}){% endif %}</strong> {{ i.id }}</p>
   <p class="text-sm">{{ i.affected | join(', ') }}</p>
   <p class="text-sm">{{ i.title }}</p>
-  {% if i.remediation %}<p class="text-sm text-gray-600">{{ i.remediation }}</p>{% endif %}
+{% set excluded = false %}
+  <form method="post" action="/scan/{{ scan.id }}/review" class="text-sm mt-2">
+    <input type="hidden" name="issue_id" value="{{ i.id }}">
+    <label><input type="checkbox" name="false_positive" value="true" {% if excluded %}checked{% endif %}> False positive</label>
+    <input type="text" name="note" value="{{ i.note or '' }}" placeholder="Analyst note" class="border rounded w-full p-1 my-1">
+    <textarea name="remediation" placeholder="Remediation shown in the report" class="border rounded w-full p-1">{{ i.remediation }}</textarea>
+    <button class="bg-blue-600 text-white rounded px-3 py-1">Save</button>
+  </form>
 </div>
 {% else %}
 <p>No findings were returned. This does not mean the target is free of vulnerabilities.</p>
 {% endfor %}
+
+{% if report.excluded %}
+<h3 class="text-lg font-medium mt-4">Excluded as false positives</h3>
+{% for i in report.excluded %}<details class="border rounded bg-gray-50 p-3 my-2"><summary>{{ i.id }}</summary>
+{% set excluded = true %}
+  <form method="post" action="/scan/{{ scan.id }}/review" class="text-sm mt-2">
+    <input type="hidden" name="issue_id" value="{{ i.id }}">
+    <label><input type="checkbox" name="false_positive" value="true" {% if excluded %}checked{% endif %}> False positive</label>
+    <input type="text" name="note" value="{{ i.note or '' }}" placeholder="Analyst note" class="border rounded w-full p-1 my-1">
+    <textarea name="remediation" placeholder="Remediation shown in the report" class="border rounded w-full p-1">{{ i.remediation }}</textarea>
+    <button class="bg-blue-600 text-white rounded px-3 py-1">Save</button>
+  </form>
+</details>{% endfor %}
+{% endif %}
 
 <h3 class="text-lg font-medium mt-4">Hosts and services</h3>
 {% for h in report.hosts %}

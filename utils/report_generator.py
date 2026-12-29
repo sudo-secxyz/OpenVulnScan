@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from fpdf import FPDF
 
@@ -14,54 +15,123 @@ def _clean(value):
     return text.encode("latin-1", "replace").decode("latin-1")
 
 
+LOGOS = Path(__file__).resolve().parent.parent / "static" / "report"
+COLORS = {"Critical": (153, 27, 27), "High": (194, 65, 12), "Medium": (161, 98, 7),
+          "Low": (29, 78, 216), "Info": (75, 85, 99), "Unrated": (75, 85, 99)}
+
+
+class Report(FPDF):
+    def header(self):
+        if self.page_no() == 1:
+            return
+        self.image(str(LOGOS / "openvulnscan.png"), 10, 6, 22)
+        self.set_font("Arial", "", 8)
+        self.cell(0, 6, "Confidential - Vulnerability Assessment Report", 0, 1, "R")
+        self.ln(14)
+
+    def footer(self):
+        self.set_y(-12)
+        self.set_font("Arial", "", 8)
+        self.cell(0, 6, f"Prepared by sudo-sec (sudo-sec.xyz) - Page {self.page_no()}", 0, 0, "C")
+
+
 def generate_scan_report(scan):
     if not scan:
         return None
     report = build_report(scan)
-    pdf = FPDF()
-    pdf.set_auto_page_break(True, 15)
-    pdf.add_page()
+    targets = ", ".join(report["targets"])
+    pdf = Report()
+    pdf.set_auto_page_break(True, 18)
 
-    def line(text, size=10, style=""):
+    def line(text, size=10, style="", color=(0, 0, 0), align="L"):
         pdf.set_font("Arial", style, size)
-        pdf.multi_cell(0, 6, _clean(text))
+        pdf.set_text_color(*color)
+        pdf.multi_cell(0, size * 0.55, _clean(text), 0, align)
+        pdf.set_text_color(0, 0, 0)
 
     def heading(text):
+        if pdf.get_y() > 250:
+            pdf.add_page()
         pdf.ln(4)
-        line(text, 13, "B")
+        line(text, 14, "B")
+        pdf.ln(1)
 
-    line("Scan Report: " + ", ".join(report["targets"]), 16, "B")
-    line(f"Status: {scan.status}")
-    for label, value in (("Started", scan.started_at), ("Completed", scan.completed_at)):
-        line(f"{label}: {value.strftime('%Y-%m-%d %H:%M') if value else 'Not recorded'}")
+    def day(value):
+        return value.strftime("%Y-%m-%d %H:%M UTC") if value else "Not recorded"
 
-    heading("Summary")
-    line(", ".join(f"{k}: {v}" for k, v in report["counts"].items()))
-    line("Results rely on version detection and automated checks. An empty list does not show that a host "
-         "is free of vulnerabilities. UDP ports are not scanned.")
+    # Cover
+    pdf.add_page()
+    pdf.image(str(LOGOS / "sudo-sec.png"), 85, 35, 40)
+    pdf.set_y(90)
+    line("Vulnerability Assessment Report", 22, "B", align="C")
+    pdf.ln(4)
+    line(targets, 13, align="C")
+    line(day(scan.completed_at or scan.started_at), 11, align="C")
+    pdf.ln(8)
+    line("Prepared by sudo-sec", 12, "B", align="C")
+    line("Confidential. For the intended recipient only.", 9, align="C")
+    pdf.image(str(LOGOS / "openvulnscan.png"), 80, 210, 50)
+
+    pdf.add_page()
+    heading("Executive summary")
+    total = len(report["issues"])
+    line(f"The automated assessment of {targets} recorded {total} finding(s) across {len(report['hosts'])} host(s). "
+         "Findings based on version matching should be confirmed before remediation is treated as urgent.")
+    if scan.status != "completed":
+        line(f"The scan status is '{scan.status}', so these results are incomplete.", style="B")
+    pdf.ln(2)
+    for name, count in report["counts"].items():
+        line(f"{name}: {count}", 11, "B", COLORS[name])
+    if total:
+        pdf.ln(2)
+        line("Highest priority", 11, "B")
+        for issue in report["issues"][:3]:
+            line(f"- {issue['severity']}: {issue['id']} on {', '.join(issue['affected'])}")
+    if report["unassessed"]:
+        pdf.ln(2)
+        line(f"{report['unassessed']} open service(s) could not be assessed for known vulnerabilities and need manual review.")
+
+    heading("Scope and method")
+    line(f"Targets: {targets}")
+    line(f"Started: {day(scan.started_at)}    Completed: {day(scan.completed_at)}")
+    web = any(h["web"] for h in report["hosts"])
+    line("Method: OWASP ZAP web application scan." if web else
+         "Method: Nmap TCP port and service detection with version-based vulnerability matching.")
+    line("Limitations: results reflect the time of testing and the ports or pages reached. UDP services were "
+         "not tested. No findings does not mean a system is free of vulnerabilities.")
 
     heading("Findings")
-    if not report["issues"]:
-        line("No findings were returned. See the service list for what could not be assessed.")
-    for issue in report["issues"]:
+    if not total:
+        line("No findings are included. See hosts and services for anything not assessed.")
+    for number, issue in enumerate(report["issues"], 1):
+        if pdf.get_y() > 240:
+            pdf.add_page()
         score = f" (CVSS {issue['score']})" if issue["score"] is not None else ""
-        line(f"{issue['severity']}{score}: {issue['id']}", 11, "B")
-        line("Affected: " + ", ".join(issue["affected"]))
-        line(issue["title"][:600])
-        if issue["remediation"]:
-            line("Reference / fix: " + issue["remediation"][:600])
-        pdf.ln(2)
+        line(f"{number}. {issue['severity']}{score}: {issue['id']}", 11, "B", COLORS[issue["severity"]])
+        for label, text in (("Affected", ", ".join(issue["affected"])), ("Description", issue["title"]),
+                            ("Evidence", "; ".join(issue["evidence"])),
+                            ("Remediation", issue["remediation"] or "Check the vendor advisory and update the affected software."),
+                            ("Analyst note", issue.get("note", ""))):
+            if text:
+                line(label, 9, "B")
+                line(text[:1500])
+        pdf.ln(3)
 
     heading("Hosts and services")
     for host in report["hosts"]:
         line(" ".join(filter(None, [host["host"], host["hostname"], host["os"]])), 11, "B")
         if host["web"]:
-            line("Web application scan (ZAP)")
+            line("Web application scan")
         elif not host["services"]:
             line("No open ports detected in the scanned range")
         for s in host["services"]:
             product = " ".join(filter(None, [s.get("product"), s.get("version")])) or "version not identified"
             line(f"{s['port']}/{s.get('protocol', 'tcp')} {s.get('service', '')} - {product} - {s.get('assessment', '')}")
+
+    if report["excluded"]:
+        heading("Excluded after analyst review")
+        for issue in report["excluded"]:
+            line(f"{issue['id']} ({', '.join(issue['affected'])}): {issue['note'] or 'marked as false positive'}")
 
     filename = os.path.join(DATA_DIR, f"scan_{scan.id}_report.pdf")
     pdf.output(filename)
