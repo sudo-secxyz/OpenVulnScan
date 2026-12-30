@@ -69,6 +69,7 @@ services:
       - default
       - scan_net
     environment:
+      - NVD_API_KEY=${NVD_API_KEY:-}
       - SECRET_KEY=${SECRET_KEY:?set SECRET_KEY in .env}
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0

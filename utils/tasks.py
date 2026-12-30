@@ -1,3 +1,4 @@
+from services.nvd_lookup import augment
 # utils/tasks.py
 
 import json
@@ -165,7 +166,7 @@ def scan_to_dict(scan):
 def scan_and_store(scan_id, targets, ports=None):
     set_status(scan_id, "running")
     try:
-        findings = NmapRunner(targets, ports=ports).run()
+        findings = augment(NmapRunner(targets, ports=ports).run())
         for finding in findings:
             ensure_asset_exists(finding["ip"], last_scanned=datetime.utcnow())
         save_findings(scan_id, findings)

@@ -16,7 +16,20 @@ A simple vulnerability scanning application built with FastAPI.
    | `SECRET_KEY` | Yes | Signs login cookies. At least 32 characters. |
    | `ADMIN_PASSWORD` | No | Password for the admin account when it is first created. If blank, a random one is printed once in the web log. |
    | `AGENT_TOKEN` | For agents | Shared token that agents must send. If blank, agent reports are rejected. |
+   | `NVD_API_KEY` | No | Enables the second CVE lookup. |
    | `ALLOW_REGISTRATION` | No | Set to `true` to allow self-registration. Off by default. |
+
+   ### Optional: NVD API key
+
+   With a key set, services that have no Vulners match are also checked against the National Vulnerability Database. Use your own key. Do not share or commit it.
+
+   1. Request a free key at <https://nvd.nist.gov/developers/request-an-api-key> and activate it from the email NIST sends.
+   2. Add it to `.env` as `NVD_API_KEY=your-key`.
+   3. Recreate the containers (`docker compose -f <your compose file> up -d --force-recreate`).
+
+   Without a key the lookup is skipped. NVD hits are labeled "Potential" because they rely on version numbers, and vendors often patch without changing them. CVEs on CISA's Known Exploited list are labeled when that list can be downloaded.
+
+   This product uses the NVD API but is not endorsed or certified by the NVD.
 
 2. Start the stack with Docker.
 
