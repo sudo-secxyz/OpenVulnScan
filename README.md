@@ -114,6 +114,12 @@ A simple vulnerability scanning application built with FastAPI.
 - New PDF layout with cover, executive summary, scope, findings with evidence and remediation.
 - Findings can be marked as false positives, annotated and given your own remediation text on the scan page. Choices apply to that scan only.
 
+### Scan modes
+
+- **Full** now scans all 65,535 TCP and UDP ports. UDP can take many hours per host.
+- **Custom** scans TCP, UDP or both, on the ports you enter (top 1,000 if blank).
+- Scheduled and API scans still use TCP ports 1-1000.
+
 **Known issues**
 - Vulners returns nothing for some products, and this cannot be told apart from a failed lookup.
 - The downloadable agent's own severity scoring is unreliable.

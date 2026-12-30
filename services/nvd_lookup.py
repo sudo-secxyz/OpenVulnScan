@@ -70,7 +70,7 @@ def augment(findings):
     cache = {}
     for finding in findings:
         for service in finding.get("services", []) if key else []:
-            if any(v.get("port") == service["port"] for v in finding["vulnerabilities"]):
+            if any((v.get("port"), v.get("protocol")) == (service["port"], service.get("protocol")) for v in finding["vulnerabilities"]):
                 continue
             cpes = list(filter(None, map(to_cpe23, service.get("cpe", []))))
             if not cpes:
@@ -88,7 +88,7 @@ def augment(findings):
                     failed = True
                 else:
                     found += cache[cpe]
-            finding["vulnerabilities"] += [{**v, "port": service["port"]} for v in found]
+            finding["vulnerabilities"] += [{**v, "port": service["port"], "protocol": service.get("protocol")} for v in found]
             if found:
                 service["assessment"] = "potential CVEs from NVD, verify"
             elif failed:

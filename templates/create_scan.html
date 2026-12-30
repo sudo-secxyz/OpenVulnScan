@@ -10,10 +10,17 @@
         <select name="scan_type">
             <option value="discovery">Discovery</option>
             <option value="web">Web</option>
-            <option value="full">Full Scan</option>
+            <option value="full">Full Scan (all TCP and UDP ports, can take many hours)</option>
+            <option value="custom">Custom</option>
         </select><br><br>
-        <label for="ports">Ports (comma-separated, optional):</label>
-        <input type="text" name="ports" placeholder="80,443,8080"><br><br>
+        <label for="protocol">Protocol (custom only):</label>
+        <select name="protocol">
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+            <option value="both">TCP and UDP</option>
+        </select><br><br>
+        <label for="ports">Ports (custom or web; blank custom = top 1000):</label>
+        <input type="text" name="ports" placeholder="22,53,8000-8100"><br><br>
 
         <input type="submit" value="Start Scan">
     </form>

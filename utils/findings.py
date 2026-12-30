@@ -35,19 +35,20 @@ def build_report(scan):
         host = finding.ip_address
         services = data.get("services", [])
         hosts.append({"host": host, "hostname": finding.hostname or "", "os": data.get("os") or "",
-                      "services": services, "web": "services" not in data})
-        ports = {v["id"]: v.get("port") for v in data.get("vulnerabilities", [])}
+                      "services": services, "scanned": data.get("scanned", ""), "web": "services" not in data})
         for cve in finding.cves:
             score = extract_cvss_score(cve.severity)
             issue = issues.setdefault(cve.cve_id, {
                 "id": cve.cve_id, "title": cve.summary or "No description retrieved",
                 "score": score, "severity": rate(cve.severity, score),
                 "remediation": cve.remediation or "", "affected": [], "evidence": []})
-            port = ports.get(cve.cve_id)
-            where = f"{host}:{port}" if port else host
-            if where not in issue["affected"]:
+            for vuln in [v for v in data.get("vulnerabilities", []) if v.get("id") == cve.cve_id]:
+                port, protocol = vuln.get("port"), vuln.get("protocol") or "tcp"
+                where = f"{host}:{port}/{protocol}" if port else host
+                if where in issue["affected"]:
+                    continue
                 issue["affected"].append(where)
-                match = next((x for x in services if x.get("port") == port), None)
+                match = next((x for x in services if x.get("port") == port and x.get("protocol") == protocol), None)
                 if match:
                     seen = " ".join(filter(None, [match.get("product"), match.get("version")])) or match.get("service", "")
                     issue["evidence"].append(f"{where} identified as {seen} (version match, not exploited)")

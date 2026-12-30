@@ -163,10 +163,10 @@ def scan_to_dict(scan):
         "completed_at": str(scan.completed_at)
     }
 
-def scan_and_store(scan_id, targets, ports=None):
+def scan_and_store(scan_id, targets, ports="1-1000", protocol="tcp"):
     set_status(scan_id, "running")
     try:
-        findings = augment(NmapRunner(targets, ports=ports).run())
+        findings = augment(NmapRunner(targets, ports=ports, protocol=protocol).run())
         for finding in findings:
             ensure_asset_exists(finding["ip"], last_scanned=datetime.utcnow())
         save_findings(scan_id, findings)
@@ -297,8 +297,8 @@ def run_nmap_discovery(scan_id: int, target: str):
         session.close()
 
 @shared_task
-def run_nmap_scan(scan_id: str, target: str, ports: str = None):
-    scan_and_store(scan_id, [target], ports)
+def run_nmap_scan(scan_id: str, target: str, ports: str = None, protocol: str = "tcp"):
+    scan_and_store(scan_id, [target], ports, protocol)
 
 @shared_task
 def run_zap_scan(scan_id: int, zap_output_path: str = None, target_url: str = None):
