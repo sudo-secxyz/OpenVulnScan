@@ -12,7 +12,7 @@ from models.schemas import ScanCreate
 from config import ZAP_RESULTS_DIR
 from uuid import uuid4
 from fastapi import HTTPException
-from utils.security import check_target
+from utils.security import check_ports, check_target
 import datetime
 import json
 import os
@@ -49,11 +49,18 @@ async def create_scan(
     target: str = Form(...),
     scan_type: str = Form(...),
     ports: str = Form(None),
+    protocol: str = Form("tcp"),
     db: Session = Depends(get_db),
     user: BasicUser = Depends(get_current_user)
 ):
     try:
         target = check_target(target)
+        if scan_type == "custom":
+            ports = check_ports(ports)
+            if protocol not in ("tcp", "udp", "both"):
+                raise ValueError("Protocol must be tcp, udp or both")
+        elif scan_type == "full":
+            ports, protocol = "1-65535", "both"
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     scan_id = str(uuid4())
@@ -109,10 +116,10 @@ async def create_scan(
         zap_output_path = os.path.join(ZAP_RESULTS_DIR, f"{scan_id}.json")
         run_zap_scan.delay(scan_id, zap_output_path, target_url=normalized_target)
 
-    elif scan_type == "full":
+    elif scan_type in ("full", "custom"):
         task = ScanTask(scan_id=scan_id, name="FullScan", status="pending")
         db.add(task)
         db.commit()
-        run_nmap_scan.delay(scan_id, target, ports=ports)
+        run_nmap_scan.delay(scan_id, target, ports=ports, protocol=protocol)
 
     return templates.TemplateResponse("scan_queued.html", {"request": request, "scan": scan, "current_user": user})

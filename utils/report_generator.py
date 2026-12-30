@@ -108,9 +108,12 @@ def generate_scan_report(scan):
     line(f"Started: {day(scan.started_at)}    Completed: {day(scan.completed_at)}")
     web = any(h["web"] for h in report["hosts"])
     line("Method: OWASP ZAP web application scan." if web else
-         "Method: Nmap TCP port and service detection with version-based vulnerability matching.")
-    line("Limitations: results reflect the time of testing and the ports or pages reached. UDP services were "
-         "not tested. No findings does not mean a system is free of vulnerabilities.")
+         "Method: Nmap port and service detection with version-based vulnerability matching.")
+    scanned = sorted({h["scanned"] for h in report["hosts"] if h["scanned"]})
+    if not web:
+        line("Ports tested: " + ("; ".join(scanned) or "not recorded"))
+    line("Limitations: results reflect the time of testing and the ports or pages reached. Only confirmed open ports "
+         "are listed; UDP ports that did not reply may still be open. No findings does not mean a system is free of vulnerabilities.")
 
     heading("Findings")
     if not total:

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class NmapRunner:
-    def __init__(self, targets: List[str], ports= None):
+    def __init__(self, targets: List[str], ports= None, protocol: str = "tcp"):
         """
         Initialize the NmapRunner with a list of target IPs or hostnames
         
@@ -23,68 +23,43 @@ class NmapRunner:
         """
         self.targets = targets
         self.ports = ports
+        self.protocol = protocol
         
-    def run(self, options: Optional[List[str]] = None) -> List[str]:
-        """
-        Run an Nmap scan on the specified targets with optional parameters
-        
-        Args:
-            options: Additional Nmap options as a list of strings
-            
-        Returns:
-            List of findings from the scan
-        """
+    def run(self) -> List[Dict[str, Any]]:
+        """Run one Nmap pass per protocol and merge the results by host."""
         if not self.targets:
-            return ["No targets specified"]
-        
-        if self.ports is None:
-            self.ports = "1-1000"  # Default to top 1000 ports if none specified
-            
-        # Convert list of targets to comma-separated string
-        target_str = ','.join(self.targets)
-        
-        # Build the nmap command with XML output for easier parsing
+            raise ValueError("No targets specified")
         nmap_path = shutil.which("nmap")
         if nmap_path is None:
-            raise FileNotFoundError("Nmap executable not found. Please ensure Nmap is installed and in your PATH.")
-        
-        cmd = [nmap_path, "-oX", "-"]  # Output XML to stdout
-        
-        # Add user specified options if provided
-        if options:
-            cmd.extend(options)
-        else:
-            # Default options if none specified
-            cmd.extend(["-sV", "-O", "--script=vulners"])
-            if self.ports:
-                cmd.extend(["-p", f"{str(self.ports)}"])
-            cmd.extend(["-T4", "-A", "-R"])  # Version detection and vulnerability scanning
-            
-        # Add targets
-        cmd.append(target_str)
-        
-        try:
-            # Execute nmap and capture output
-            
-            process = subprocess.Popen(
-                cmd, 
-                stdout=subprocess.PIPE, 
-                stderr=subprocess.PIPE,
-                text=True
-            )
-            stdout, stderr = process.communicate()
-            
-            if process.returncode != 0:
-                raise RuntimeError(f"Nmap scan failed: {stderr}")
-                
-            # Parse the output to get findings
-            return self._parse_nmap_output(stdout)
-            
-        except FileNotFoundError:
-            logger.error("Nmap not found.")
             raise RuntimeError("Nmap not found. Please ensure Nmap is installed and in your PATH.")
 
-    
+        hosts, scanned = {}, []
+        for protocol in (["tcp", "udp"] if self.protocol == "both" else [self.protocol]):
+            port_args = ["-p", self.ports] if self.ports else ["--top-ports", "1000"]
+            if protocol == "tcp":
+                options = ["-sV", "-O", "--script=vulners", "-T4", "-A", "-R"]
+            else:
+                # Lighter version probes: full UDP scans are otherwise impractically slow.
+                options = ["-sU", "-sV", "--version-intensity", "0", "--defeat-icmp-ratelimit",
+                           "--script=vulners", "-T4"]
+            cmd = [nmap_path, "-oX", "-", *options, *port_args, *self.targets]
+            logger.info("Starting %s pass: %s", protocol.upper(), " ".join(cmd))
+            process = subprocess.run(cmd, capture_output=True, text=True)
+            if process.returncode != 0:
+                raise RuntimeError(f"Nmap {protocol.upper()} scan failed: {process.stderr}")
+            scanned.append(f"{protocol.upper()} {self.ports or 'top 1000 ports'}")
+            for result in self._parse_nmap_output(process.stdout):
+                known = hosts.get(result["ip"])
+                if known is None:
+                    hosts[result["ip"]] = result
+                    continue
+                for key in ("open_ports", "services", "vulnerabilities"):
+                    known[key] += result[key]
+                known["os"] = known.get("os") or result.get("os")
+        for result in hosts.values():
+            result["scanned"] = ", ".join(scanned)
+        return list(hosts.values())
+
     def _parse_nmap_output(self, output: str) -> List[Dict[str, Any]]:
         results = []
 
@@ -129,7 +104,7 @@ class NmapRunner:
                             for cve, score in re.findall(r"(CVE-\d{4}-\d{4,7})(?:\s+(\d+(?:\.\d+)?))?", script.get("output", "")):
                                 found[cve] = found.get(cve) or score
                     for cve, score in found.items():
-                        vulnerabilities.append({"id": cve, "port": number, "severity": score or None,
+                        vulnerabilities.append({"id": cve, "port": number, "protocol": port.get("protocol"), "severity": score or None,
                                                 "description": f"Version match reported by vulners: {cve}"})
                     if found:
                         assessment = "possible CVEs listed, verify"

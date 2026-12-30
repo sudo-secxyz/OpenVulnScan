@@ -1,6 +1,7 @@
 """Deny-by-default access control and input checks."""
 import hmac
 import os
+import re
 
 from itsdangerous import BadSignature
 from starlette.responses import JSONResponse, RedirectResponse
@@ -48,6 +49,18 @@ async def enforce_auth(request, call_next):
     if path.startswith(ADMIN_PREFIXES) and user.role != "admin":
         return JSONResponse({"detail": "Admin privileges required"}, status_code=403)
     return await call_next(request)
+
+
+def check_ports(ports):
+    """Return a clean Nmap port list such as 22,80,8000-8100, or None if blank."""
+    ports = (ports or "").replace(" ", "")
+    if not ports:
+        return None
+    for part in ports.split(","):
+        match = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", part)
+        if not match or not 1 <= int(match[1]) <= int(match[2] or match[1]) <= 65535:
+            raise ValueError(f"Invalid port selection: {part!r}")
+    return ports
 
 
 def check_target(target: str) -> str:
