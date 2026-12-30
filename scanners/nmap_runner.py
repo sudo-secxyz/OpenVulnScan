@@ -139,7 +139,8 @@ class NmapRunner:
                         assessment = "not assessed, verify manually"
                     services.append({"port": number, "protocol": port.get("protocol"),
                                      "service": info.get("name", ""), "product": info.get("product", ""),
-                                     "version": info.get("version", ""), "assessment": assessment})
+                                     "version": info.get("version", ""), "assessment": assessment,
+                                     "cpe": [c.text for c in service.findall("cpe") if c.text] if service is not None else []})
                 web_tech = None
                 for svc in services:
                     if svc["service"] in ("http", "https"):
