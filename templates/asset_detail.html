@@ -31,76 +31,43 @@
     <p>No web alerts.</p>
 {% endif %}
 
-<h3>Scan History</h3>
-{% if scans %}
-    <ul>
-    {% for scan in scans %}
-        <li>
-            <strong>Scan ID:</strong> <a href="/scan/{{ scan.id }}">{{ scan.id }}</a> |
-            <strong>Type:</strong> {{ scan.scan_type }} |
-            <strong>Status:</strong> {{ scan.status }} |
-            <strong>Started:</strong> {{ scan.started_at }} |
-            <strong>Completed:</strong> {{ scan.completed_at or "N/A" }}
-            {% if scan.findings %}
-                <br><strong>Findings:</strong>
-                <ul>
-                {% for finding in scan.findings %}
-                    <li>
-                        {{ finding.description or finding.raw_data }}
-                    </li>
-                {% endfor %}
-                </ul>
-            {% endif %}
-            {% if asset.services %}
-            <ul>
-            {% for svc in asset.services %}
-                <li>{{ svc.port }}/{{ svc.service }} - {{ svc.product }}</li>
-            {% endfor %}
-            </ul>
-            {% else %}
-            <p>No service data available.</p>
-            {% endif %}
-        </li>
-    {% endfor %}
-    </ul>
-{% else %}
-    <p>No scan history for this asset.</p>
-{% endif %}
-
 <h3>Vulnerabilities</h3>
 {% if vulnerabilities %}
-    <table>
-        <tr>
-            <th>ID</th>
-            <th>Details</th>
-            <th>Port</th>
-            <th>Severity</th>
-            <th>Remediation</th>
-            <th>OS Info</th>
-        </tr>
-    {% for vuln in vulnerabilities %}
-        <tr>
-            <td>{{ vuln.id }}</td>
-            <td>
-                <strong>Summary:</strong> {{ vuln.summary }}<br>
-                <strong>Description:</strong> {{ vuln.description }}
-            </td>
-            <td>{{ vuln.port }}</td>
-            <td>{{ vuln.severity }}</td>
-            <td>
-              {% if vuln.remediation %}
-                <a href="{{ vuln.remediation }}" target="_blank">Remediation Link</a>
-              {% else %}
-                "N/A"
-              {% endif %}
-            </td>
-            <td>{{ finding.os_info }}</td>
-        </tr>
-    {% endfor %}
-    </table>
+<table class="w-full text-sm">
+  <tr><th>Severity</th><th>ID</th><th>Where</th><th>Last reported</th></tr>
+  {% for v in vulnerabilities %}
+  <tr class="border-t">
+    <td>{{ v.severity }}{% if v.score is not none %} ({{ v.score }}){% endif %}</td>
+    <td><a class="text-blue-600 underline" href="/scan/{{ v.scan_id }}">{{ v.id }}</a></td>
+    <td>{{ v.where | join(', ') }}</td>
+    <td>{{ v.reported.strftime('%Y-%m-%d') if v.reported else '' }}{% if not v.in_latest %} (not in latest scan){% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
 {% else %}
-    <p>No vulnerabilities found for this asset.</p>
+<p>No vulnerabilities recorded. This does not mean the asset is free of them.</p>
 {% endif %}
+
+<h3>Services</h3>
+{% if asset.services %}
+<table class="w-full text-sm">
+  <tr><th>Port</th><th>Service</th><th>Product</th><th>First seen</th><th>Last seen</th></tr>
+  {% for s in asset.services %}
+  <tr class="border-t"><td>{{ s.port }}/{{ s.protocol or 'tcp' }}</td><td>{{ s.service }}</td>
+    <td>{{ s.product }} {{ s.version }}</td><td>{{ s.first_seen or '' }}</td><td>{{ s.last_seen or '' }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p>No service data available.</p>{% endif %}
+<p><strong>OS:</strong> {{ asset.os or 'Not identified' }}</p>
+
+<h3>Scan History</h3>
+<ul>
+{% for scan in scans %}
+  <li><a class="text-blue-600 underline" href="/scan/{{ scan.id }}">{{ scan.started_at or scan.id }}</a> {{ scan.scan_type }}, {{ scan.status }}</li>
+{% else %}
+  <li>No scan history for this asset.</li>
+{% endfor %}
+</ul>
 
 <h3>Tags</h3>
 <div>
@@ -140,16 +107,6 @@
     <button type="submit">Create Tag</button>
 </form>
 
-<p>All tags: {{ all_tags|length }}</p>
-<form method="post" action="/assets/{{ asset.ip_address }}/tags/add">
-    <select name="tag_id" required>
-        {% for tag in all_tags %}
-            {% if tag.id not in asset.tags|map(attribute='id')|list %}
-                <option value="{{ tag.id }}">{{ tag.name }}</option>
-            {% endif %}
-        {% endfor %}
-    </select>
-    <button type="submit">Add Tag</button>
-</form>
+
 
 {% endblock %}

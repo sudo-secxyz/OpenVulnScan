@@ -5,7 +5,6 @@ import ipaddress
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Union, Optional
 from utils.webtech import whatweb_fingerprint
-from services.update_asset import update_asset
 import logging
 import shutil
 
@@ -33,7 +32,7 @@ class NmapRunner:
         if nmap_path is None:
             raise RuntimeError("Nmap not found. Please ensure Nmap is installed and in your PATH.")
 
-        hosts, scanned = {}, []
+        hosts, scanned, tested = {}, [], {}
         for protocol in (["tcp", "udp"] if self.protocol == "both" else [self.protocol]):
             port_args = ["-p", self.ports] if self.ports else ["--top-ports", "1000"]
             if protocol == "tcp":
@@ -47,6 +46,7 @@ class NmapRunner:
             process = subprocess.run(cmd, capture_output=True, text=True)
             if process.returncode != 0:
                 raise RuntimeError(f"Nmap {protocol.upper()} scan failed: {process.stderr}")
+            tested[protocol] = self.ports
             scanned.append(f"{protocol.upper()} {self.ports or 'top 1000 ports'}")
             for result in self._parse_nmap_output(process.stdout):
                 known = hosts.get(result["ip"])
@@ -58,6 +58,7 @@ class NmapRunner:
                 known["os"] = known.get("os") or result.get("os")
         for result in hosts.values():
             result["scanned"] = ", ".join(scanned)
+            result["tested"] = tested
         return list(hosts.values())
 
     def _parse_nmap_output(self, output: str) -> List[Dict[str, Any]]:
@@ -121,7 +122,6 @@ class NmapRunner:
                     if svc["service"] in ("http", "https"):
                         web_tech = whatweb_fingerprint(f"http://{addr}")
                         break
-                update_asset(addr, os_name, services, web_tech=web_tech)
                 results.append({
                     "ip": addr,
                     "hostname": hostname,
