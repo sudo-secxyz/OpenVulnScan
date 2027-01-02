@@ -120,6 +120,12 @@ A simple vulnerability scanning application built with FastAPI.
 - **Custom** scans TCP, UDP or both, on the ports you enter (top 1,000 if blank).
 - Scheduled and API scans still use TCP ports 1-1000.
 
+### Asset inventory fixes
+
+- Scans update only the ports they tested, and services record first and last seen. With top 1,000 port scans, older entries are kept.
+- The asset page lists vulnerabilities, the tag filter works, and histories match addresses exactly.
+- Subnets, and names or URLs without results, are hidden from the inventory.
+
 **Known issues**
 - Vulners returns nothing for some products, and this cannot be told apart from a failed lookup.
 - The downloadable agent's own severity scoring is unreliable.

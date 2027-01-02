@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from urllib.parse import urlparse, urlunparse
 from services.asset_service import ensure_asset_exists
+from services.update_asset import update_asset
 import pytz
 from zapv2 import ZAPv2
 
@@ -168,7 +169,9 @@ def scan_and_store(scan_id, targets, ports="1-1000", protocol="tcp"):
     try:
         findings = augment(NmapRunner(targets, ports=ports, protocol=protocol).run())
         for finding in findings:
-            ensure_asset_exists(finding["ip"], last_scanned=datetime.utcnow())
+            update_asset(finding["ip"], finding.get("os"), finding.get("services", []),
+                         web_tech=finding.get("web_tech"), tested=finding.get("tested"),
+                         hostname=finding.get("hostname"))
         save_findings(scan_id, findings)
     except Exception as e:
         logger.error(f"Scan {scan_id} failed: {e}", exc_info=True)

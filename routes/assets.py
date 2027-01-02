@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload, joinedload, Session
 from config import setup_logging
 from services.tag_service import assign_tag_to_asset, remove_tag_from_asset
 from models.tag import Tag
+from services.asset_view import is_inventory_entry, scans_for, vulnerabilities_for
 
 
 logger = setup_logging()
@@ -32,10 +33,16 @@ def get_assets(request: Request, user: BasicUser = Depends(get_current_user), ta
     search = request.query_params.get("search", "").strip().lower()
 
     # Query all assets
-    assets = db.query(Asset).all()
+    query = db.query(Asset)
+    if tag_id:
+        query = query.join(Asset.tags).filter(Tag.id == tag_id)
+    assets = query.all()
+    found = {row[0] for row in db.query(Finding.ip_address).distinct()}
     asset_dict = {}
 
     for asset in assets:
+        if not is_inventory_entry(asset.ip_address, found):
+            continue
         if search:
             if search not in asset.ip_address.lower() and (not asset.hostname or search not in asset.hostname.lower()):
                 continue
@@ -66,10 +73,6 @@ def get_assets(request: Request, user: BasicUser = Depends(get_current_user), ta
             asset_dict[ip]["scheduled"].append(sscan)
 
     all_tags = db.query(Tag).all()
-    if tag_id:
-        assets = db.query(Asset).join(Asset.tags).filter(Tag.id == tag_id).all()
-    else:
-        assets = db.query(Asset).all()
 
     db.close()
     return templates.TemplateResponse("assets.html", {
@@ -91,7 +94,7 @@ def get_finding(finding_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Finding not found")
     return finding
 
-@router.get("/assets/{ip_address}", response_class=HTMLResponse)
+@router.get("/assets/{ip_address:path}", response_class=HTMLResponse)
 def asset_detail(ip_address: str, request: Request, user=Depends(get_current_user)):
     db = SessionLocal()
     try:
@@ -100,41 +103,17 @@ def asset_detail(ip_address: str, request: Request, user=Depends(get_current_use
         if not asset:
             return HTMLResponse(f"<h2>Asset {ip_address} not found</h2>", status_code=404)
 
-        scans = db.query(Scan).options(joinedload(Scan.findings)).filter(Scan.targets.like(f'%{ip_address}%')).order_by(Scan.started_at.desc()).all()
+        scans = scans_for(ip_address, db.query(Scan).options(joinedload(Scan.findings))
+                          .order_by(Scan.started_at.desc()).all())
         agent_reports = db.query(AgentReport).filter(AgentReport.target_ip == ip_address).order_by(AgentReport.created_at.desc()).all()
         scan_ids = [scan.id for scan in scans]
         web_alerts = db.query(WebAlert).filter(WebAlert.scan_id.in_(scan_ids)).order_by(WebAlert.id.desc()).all()
-
-        # Attach CVE details to each finding in each scan
-        for scan in scans:
-            if scan.raw_data and isinstance(scan.raw_data, str):
-                try:
-                    scan.raw_data = json.loads(scan.raw_data)
-                except Exception:
-                    scan.raw_data = []
-            if scan.raw_data:
-                for finding in scan.raw_data:
-                    if not isinstance(finding, dict):
-                        logger.error(f"Skipping finding because it is not a dict: {finding}")
-                        continue
-                    # Attach OS info if present
-                    os_info = finding.get("os") or finding.get("os_info") or "Unknown"
-                    finding["os_info"] = os_info
-
-                    # Attach CVE details to each vulnerability
-                    for vuln in finding.get("vulnerabilities", []):
-                        cve_id = vuln.get("cve_id")
-                        cve = db.query(CVE).filter(CVE.cve_id == cve_id).first()
-                        vuln["summary"] = cve.summary if cve and cve.summary else "No summary available"
-                        vuln["description"] = cve.description if cve and cve.description else vuln.get("description", "")
-                        vuln["severity"] = vuln.get("severity", cve.severity if cve else "N/A")
-                        vuln["remediation"] = vuln.get("remediation", cve.remediation if cve else "No remediation available")
-                        vuln["port"] = vuln.get("port", finding.get("port", "N/A"))
 
         return templates.TemplateResponse("asset_detail.html", {
             "request": request,
             "asset": asset,
             "scans": scans,
+            "vulnerabilities": vulnerabilities_for(ip_address, scans),
             "agent_reports": agent_reports,
             "web_alerts": web_alerts,
             "current_user": user,
